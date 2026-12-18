@@ -1,11 +1,12 @@
 // POST /api/submit/:kind — the North Kitsap United website's forms land here.
 // Each submission becomes one document in the Firestore `inbox` collection,
-// where the team reviews it (inbox.html) before anything is entered as a donor,
-// donation, pledge or worker record.
+// where the team reviews it (inbox.html). When "Add to Donors" is switched on
+// there, the chosen forms also create or update a donor (see _lib/donors.mts).
 import type { Config, Context } from "@netlify/functions";
 import { FieldValue } from "firebase-admin/firestore";
 import { firestore } from "./_lib/firebase.mts";
 import { FORMS, parse } from "./_lib/forms.mts";
+import { addDonorFromForm, getWebformSettings } from "./_lib/donors.mts";
 import { failure, json, preflight } from "./_lib/http.mts";
 
 export default async (req: Request, context: Context) => {
@@ -40,6 +41,19 @@ export default async (req: Request, context: Context) => {
       createdAt: FieldValue.serverTimestamp(),
       source: { origin: req.headers.get("origin") || "", page: String(body.page ?? "").slice(0, 300), ip: context.ip || "" },
     });
+
+    // Optional: also put the person in Donors (Website inbox > "Add to Donors").
+    // A problem here never fails the visitor's submission; the inbox has it.
+    try {
+      const st = await getWebformSettings(db);
+      if (st.addDonors && st.kinds.includes(kind)) {
+        const donor = await addDonorFromForm(db, kind, parsed.data);
+        if (donor) await ref.update({ donor });
+      }
+    } catch (err) {
+      console.error("[api] add to Donors failed:", err);
+      await ref.update({ donorError: String((err as Error)?.message || err).slice(0, 300) }).catch(() => {});
+    }
 
     const out: Record<string, unknown> = {
       ok: true,
