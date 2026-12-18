@@ -1,7 +1,8 @@
 // Website forms -> the Tracker's Donors list.
 //
-// Turned on and off in the Website inbox (inbox.html, admins only); the setting
-// lives in Firestore private/webforms:
+// On by default, so the website's Admin > Forms & emails "Send form submissions
+// to the NKU Tracker" switch turns it on and off. Admins can also switch it off
+// in the Website inbox (inbox.html); the setting lives in Firestore private/webforms:
 //   { addDonors: boolean, kinds: string[] }   kinds = which forms add donors
 // When it is on, a submission of one of those forms also becomes a donor
 // (Gerry, 2026-12-18):
@@ -25,7 +26,9 @@ const SETTINGS_DOC = ["private", "webforms"] as const;
 export async function getWebformSettings(db: Firestore): Promise<WebformSettings> {
   const x = (await db.collection(SETTINGS_DOC[0]).doc(SETTINGS_DOC[1]).get()).data() || {};
   const kinds = Array.isArray(x.kinds) ? x.kinds.filter((k: unknown) => typeof k === "string" && FORMS[k as string]) : DEFAULT_DONOR_KINDS;
-  return { addDonors: x.addDonors === true, kinds };
+  // On unless an admin turned it off: the website's own "Send form submissions
+  // to the NKU Tracker" switch is the main on/off (Gerry, 2026-12-18).
+  return { addDonors: x.addDonors !== false, kinds };
 }
 
 export async function saveWebformSettings(db: Firestore, input: Partial<WebformSettings>, by: string): Promise<WebformSettings> {
