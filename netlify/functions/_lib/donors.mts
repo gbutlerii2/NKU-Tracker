@@ -3,11 +3,13 @@
 // Turned on and off in the Website inbox (inbox.html, admins only); the setting
 // lives in Firestore private/webforms:
 //   { addDonors: boolean, kinds: string[] }   kinds = which forms add donors
-// When it is on, a submission of one of those forms also becomes a donor:
-//   - someone already in Donors with the same email is NOT duplicated; their
-//     blank phone / address are filled in and the submission is added to Notes;
-//   - anyone else becomes a new donor (status New, tag "Website"), with the
-//     amount they mentioned as the potential gift.
+// When it is on, a submission of one of those forms also becomes a donor
+// (Gerry, 2026-12-18):
+//   - if the donor already exists (same email, or same name), nothing is
+//     added or changed;
+//   - otherwise a new donor is created from the form's details (status New,
+//     tag "Website", the amount mentioned as the potential gift) with Notes
+//     reading "added from northkitsapunited.com form".
 // The inbox entry is kept either way, so the team still reviews it.
 import type { Firestore } from "firebase-admin/firestore";
 import { FORMS } from "./forms.mts";
@@ -36,35 +38,14 @@ export async function saveWebformSettings(db: Firestore, input: Partial<WebformS
   return next;
 }
 
-// Same labels as the inbox page, for the note written on the donor.
-const LABELS: Record<string, string> = {
-  name: "Name", email: "Email", phone: "Phone", address: "Mailing address", company: "Company or donor", topic: "Topic", message: "Message",
-  method: "How they're giving", amount: "Amount", expectedDate: "Expected date", shares: "Shares", fundCompany: "Fund or IRA company",
-  recognitionName: "Recognition name", inHonorOf: "In honor or memory of", anonymous: "Keep anonymous", whyIGave: "Why I gave",
-  frequency: "How often", via: "Zeffy payment", installments: "Installments", begin_monthly: "Monthly from", begin_quarterly: "Quarterly from",
-  begin_semiannually: "Semi-annually from", begin_annually: "Annually from", payment: "Plans to pay by", license: "License / registration",
-  proposedDates: "Proposed dates", offer: "Offer", estimatedValue: "Estimated value", valueBasis: "Value based on", donation: "Gift is",
-  workBy: "Who does the work", requests: "Requests", referredBy: "Referred by", interests: "Would like to help with",
-};
-const MONEY_FIELDS = new Set(["amount", "estimatedValue"]);
+export const DONOR_NOTE = "added from northkitsapunited.com form";
 
 // Pacific date, YYYY-MM-DD (what the Tracker's date fields hold).
 function today(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
-function show(k: string, v: unknown): string {
-  if (Array.isArray(v)) return v.join(", ");
-  if (v === true) return "Yes";
-  if (v === false) return "No";
-  if (MONEY_FIELDS.has(k)) return Number(v).toLocaleString("en-US", { style: "currency", currency: "USD" });
-  return String(v);
-}
-
-export function noteFor(kind: string, data: Record<string, unknown>, date = today()): string {
-  const lines = Object.entries(data).map(([k, v]) => `${LABELS[k] || k}: ${show(k, v)}`);
-  return `From the website (${FORMS[kind]?.label || kind}, ${date}):\n` + lines.join("\n");
-}
+const norm = (v: unknown) => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
 
 function giftType(kind: string, data: Record<string, unknown>): string {
   if (kind === "pledge") return "Pledge";
@@ -93,29 +74,19 @@ const uid = () => "d" + Date.now().toString(36) + Math.random().toString(36).sli
 
 export type DonorResult = { id: string; donorId: string; name: string; created: boolean };
 
-// Adds (or updates) the donor for one submission. Runs in a transaction so two
-// submissions at once can't take the same NKU- number.
+// Creates the donor for one submission unless they already exist. Runs in a
+// transaction so two submissions at once can't take the same NKU- number.
 export async function addDonorFromForm(db: Firestore, kind: string, data: Record<string, unknown>): Promise<DonorResult | null> {
   const isOrg = kind === "inkind" && !!data.company;
-  const name = String((isOrg ? data.company : data.name) || data.email || "").trim();
-  const email = String(data.email || "").trim().toLowerCase();
-  if (!name && !email) return null;
-  const note = noteFor(kind, data);
+  const name = String((isOrg ? data.company : data.name) || "").trim();
+  const email = norm(data.email);
+  if (!name) return null; // a donor needs a name (the Updates list form only has an email)
   const donors = db.collection("donors");
 
   return db.runTransaction(async (tx) => {
-    const snap = await tx.get(donors.select("donorId", "email", "name", "phone", "address", "familyNotes"));
-    const match = email ? snap.docs.find((d) => String(d.get("email") || "").trim().toLowerCase() === email) : undefined;
-
-    if (match) {
-      const upd: Record<string, unknown> = {};
-      if (!String(match.get("phone") || "").trim() && data.phone) upd.phone = String(data.phone);
-      if (!String(match.get("address") || "").trim() && data.address) upd.address = String(data.address);
-      const notes = String(match.get("familyNotes") || "").trim();
-      upd.familyNotes = (notes ? notes + "\n\n" : "") + note;
-      tx.update(match.ref, upd);
-      return { id: match.id, donorId: String(match.get("donorId") || ""), name: String(match.get("name") || name), created: false };
-    }
+    const snap = await tx.get(donors.select("donorId", "email", "name"));
+    const match = snap.docs.find((d) => (email && norm(d.get("email")) === email) || norm(d.get("name")) === norm(name));
+    if (match) return { id: match.id, donorId: String(match.get("donorId") || ""), name: String(match.get("name") || name), created: false };
 
     const id = uid();
     const donorId = nextDonorId(snap.docs.map((d) => d.get("donorId")));
@@ -124,7 +95,7 @@ export async function addDonorFromForm(db: Firestore, kind: string, data: Record
       contactName: isOrg ? String(data.name || "") : "",
       email, phone: String(data.phone || ""), mobile: "", address: String(data.address || ""),
       preferred: "", accountOwner: "", priority: "Medium", status: "New",
-      tags: ["Website"], linked: [], phaseTaskLinks: [], familyNotes: note, other: "",
+      tags: ["Website"], linked: [], phaseTaskLinks: [], familyNotes: DONOR_NOTE, other: "",
       createdBy: "Website form", createdAt: today(),
     };
     const gt = giftType(kind, data);

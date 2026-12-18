@@ -65,7 +65,7 @@ dd{margin:0;white-space:pre-wrap;word-break:break-word}
   <section class="panel" id="donorPanel" hidden>
     <h2>Add to Donors</h2>
     <label class="switch"><input type="checkbox" id="addDonors"> <span>Also add website form entries to Donors</span></label>
-    <p>When this is on, each entry from the forms ticked below also goes into Donors. Someone whose email is already in Donors isn't added twice: the entry is added to their Notes, and a missing phone or address is filled in. Anyone new is added with status New and the tag "Website". Entries still appear here for review either way. This only works while the website's own "Send form submissions to the NKU Tracker" switch is on.</p>
+    <p>When this is on, each entry from the forms ticked below also creates a donor, with status New, the tag "Website" and the Notes "added from northkitsapunited.com form". If the donor already exists (same email or same name), nothing is added or changed. Entries still appear here for review either way. This only works while the website's own "Send form submissions to the NKU Tracker" switch is on.</p>
     <div class="kinds" id="kinds"></div>
     <span class="saved" id="saved" aria-live="polite"></span>
   </section>
@@ -109,7 +109,7 @@ async function load() {
       const rows = Object.entries(it.data || {}).map(([k, v]) => `<dt>${esc(LABELS[k] || k)}</dt><dd>${esc(fmt(k, v))}</dd>`).join("");
       const done = it.status === "Handled";
       const when = it.createdAt ? new Date(it.createdAt).toLocaleString() : "";
-      const dn = it.donor ? `<p class="donor">${it.donor.created ? "Added to Donors as " : "Added to the Notes of existing donor "}${esc(it.donor.name)}${it.donor.donorId ? " (" + esc(it.donor.donorId) + ")" : ""}</p>`
+      const dn = it.donor ? `<p class="donor">${it.donor.created ? "Added to Donors as " : "Already in Donors, not added again: "}${esc(it.donor.name)}${it.donor.donorId ? " (" + esc(it.donor.donorId) + ")" : ""}</p>`
         : it.donorError ? `<p class="donor err">Couldn't add to Donors: ${esc(it.donorError)}</p>` : "";
       return `<details class="item"><summary><span class="kind">${esc(it.kindLabel || it.kind)}</span>
         <span><span class="who">${esc(it.name || it.email)}</span> <span class="when">${esc(it.email)}</span><span class="tag ${done ? "done" : ""}">${esc(it.status || "New")}</span></span>
