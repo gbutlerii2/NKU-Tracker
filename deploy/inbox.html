@@ -34,6 +34,16 @@ main{max-width:1100px;margin:0 auto;padding:24px}
 dl{display:grid;grid-template-columns:220px 1fr;gap:6px 16px;margin:12px 0}
 dt{color:color-mix(in srgb,var(--text) 60%,transparent);font-size:13px}
 dd{margin:0;white-space:pre-wrap;word-break:break-word}
+.panel{background:var(--bg);border:1px solid var(--divider);padding:14px 16px;margin-bottom:16px}
+.panel h2{margin:0 0 6px;font-size:16px;font-weight:800}
+.panel p{margin:4px 0 10px;font-size:14px}
+.switch{display:flex;gap:10px;align-items:flex-start;font-weight:800;cursor:pointer}
+.switch input,.kinds input{width:18px;height:18px;margin-top:2px}
+.kinds{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 4px 28px;font-size:14px}
+.kinds label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.saved{font-size:13px;color:var(--accent);margin-left:8px}
+.donor{font-size:13px;margin:0 0 10px;color:var(--accent);font-weight:800}
+.donor.err{color:#a33}
 @media(max-width:700px){.item summary{grid-template-columns:1fr}dl{grid-template-columns:1fr}}
 </style>
 </head>
@@ -52,6 +62,13 @@ dd{margin:0;white-space:pre-wrap;word-break:break-word}
     </div>
     <button type="button" class="btn secondary" id="refresh">Refresh</button>
   </div>
+  <section class="panel" id="donorPanel" hidden>
+    <h2>Add to Donors</h2>
+    <label class="switch"><input type="checkbox" id="addDonors"> <span>Also add website form entries to Donors</span></label>
+    <p>When this is on, each entry from the forms ticked below also goes into Donors. Someone whose email is already in Donors isn't added twice: the entry is added to their Notes, and a missing phone or address is filled in. Anyone new is added with status New and the tag "Website". Entries still appear here for review either way. This only works while the website's own "Send form submissions to the NKU Tracker" switch is on.</p>
+    <div class="kinds" id="kinds"></div>
+    <span class="saved" id="saved" aria-live="polite"></span>
+  </section>
   <div id="list"></div>
 </main>
 <script type="module" src="/firebase-sync.js"></script>
@@ -92,15 +109,40 @@ async function load() {
       const rows = Object.entries(it.data || {}).map(([k, v]) => `<dt>${esc(LABELS[k] || k)}</dt><dd>${esc(fmt(k, v))}</dd>`).join("");
       const done = it.status === "Handled";
       const when = it.createdAt ? new Date(it.createdAt).toLocaleString() : "";
+      const dn = it.donor ? `<p class="donor">${it.donor.created ? "Added to Donors as " : "Added to the Notes of existing donor "}${esc(it.donor.name)}${it.donor.donorId ? " (" + esc(it.donor.donorId) + ")" : ""}</p>`
+        : it.donorError ? `<p class="donor err">Couldn't add to Donors: ${esc(it.donorError)}</p>` : "";
       return `<details class="item"><summary><span class="kind">${esc(it.kindLabel || it.kind)}</span>
         <span><span class="who">${esc(it.name || it.email)}</span> <span class="when">${esc(it.email)}</span><span class="tag ${done ? "done" : ""}">${esc(it.status || "New")}</span></span>
         <span class="when">${esc(when)}</span></summary>
-        <div class="body"><dl>${rows}</dl>
+        <div class="body"><dl>${rows}</dl>${dn}
         ${done ? `<p class="when">Handled by ${esc(it.handledBy || "")}${it.handledAt ? " · " + esc(new Date(it.handledAt).toLocaleString()) : ""}</p>` : ""}
         <button type="button" class="btn ${done ? "secondary" : ""}" data-id="${esc(it.id)}" data-to="${done ? "New" : "Handled"}">${done ? "Mark as new" : "Mark handled"}</button></div></details>`;
     }).join("");
   } catch (e) { $("#note").hidden = false; $("#note").textContent = e.message; }
 }
+
+// The "Add to Donors" switch (stored on the server; admins can change it).
+let donorSettings = null;
+function drawSettings(j) {
+  donorSettings = j.settings;
+  $("#donorPanel").hidden = false;
+  $("#addDonors").checked = !!j.settings.addDonors;
+  $("#addDonors").disabled = !j.canEdit;
+  $("#kinds").innerHTML = j.forms.map((f) => `<label><input type="checkbox" value="${esc(f.kind)}" ${j.settings.kinds.includes(f.kind) ? "checked" : ""} ${j.canEdit ? "" : "disabled"}> ${esc(f.label)}</label>`).join("");
+  if (!j.canEdit) $("#saved").textContent = "Only admins can change this.";
+}
+async function loadSettings() {
+  try { drawSettings(await api("/api/inbox/settings")); } catch (e) { /* the list shows any sign-in problem */ }
+}
+async function saveSettings() {
+  const kinds = [...document.querySelectorAll("#kinds input:checked")].map((i) => i.value);
+  $("#saved").textContent = "Saving…";
+  try {
+    drawSettings(await api("/api/inbox/settings", { method: "POST", body: JSON.stringify({ addDonors: $("#addDonors").checked, kinds }) }));
+    $("#saved").textContent = "Saved.";
+  } catch (x) { $("#saved").textContent = x.message; }
+}
+document.addEventListener("change", (e) => { if (e.target.id === "addDonors" || e.target.closest("#kinds")) saveSettings(); });
 
 document.addEventListener("click", async (e) => {
   const seg = e.target.closest("[data-status]");
@@ -114,7 +156,7 @@ function start() {
   window.NKFB.watchAuth((u) => {
     if (!u || u.noProfile || !u.active) { $("#note").innerHTML = 'Sign in to the <a href="/">Tracker</a> first, then come back to this page.'; $("#controls").hidden = true; return; }
     if (u.secondFactor !== "phone") { $("#note").innerHTML = 'Finish signing in to the <a href="/">Tracker</a> with your texted code, then come back.'; return; }
-    $("#controls").hidden = false; load();
+    $("#controls").hidden = false; load(); loadSettings();
   });
 }
 if (window.NKFB) start(); else window.addEventListener("nkfb-ready", start, { once: true });

@@ -164,6 +164,7 @@ Git (link the nku-tracker project to this repository) or with
 | `POST /api/submit/:kind` | The website's forms: `contact`, `donation-question`, `gift`, `zeffy`, `pledge`, `inkind`, `volunteer`, `updates`. Each becomes a document in the Firestore `inbox` collection. |
 | `GET /api/public/campaign` | Pledged, Received to date and Estimated cost plus the progress bar, computed like the Overview. Totals only. Cached 5 minutes. |
 | `GET /api/inbox`, `POST /api/inbox/:id` | The team's review of submissions, used by **inbox.html** (nku-tracker.com/inbox.html). Requires a Tracker sign-in with the texted code and Admin or Donors write access. |
+| `GET`/`POST /api/inbox/settings` | The **Add to Donors** switch at the top of inbox.html (Firestore `private/webforms`: `addDonors`, `kinds`). Off by default; admins change it. When on, each ticked form also creates a donor (status New, tag "Website", amount as the potential gift) or, if the email is already in Donors, adds the entry to that donor's Notes. See `netlify/functions/_lib/donors.mts`. |
 
 Environment variables on the nku-tracker Netlify project (scope: Functions):
 
